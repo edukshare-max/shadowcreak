@@ -1,6 +1,8 @@
 import { character, createProgress, migrateProgress, createExpansionWorld, stats, catalog, resourceAmount, craftingState, applyAction, advanceWorld, advanceProgress, clamp, surface } from './expansion-rules.js';
 import { RoomClient } from './room-client.js';
 import { referenceIds } from './character-art.js';
+import {EquipmentUI} from './equipment-ui.js';
+import {availableAccessories,activeSpirit,migrateLoadout} from './loadout-rules.js';
 
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const labels={wood:'Madera',ore:'Mineral original',shard:'Esencia',seed:'Semillas',herb:'Plantas medicinales'};
@@ -13,6 +15,7 @@ export class Expansion {
     this.connection=document.createElement('div');this.connection.id='party-status';this.connection.hidden=true;document.getElementById('stage').append(this.connection);
     const button=document.createElement('button');button.className='secondary expansion-header';button.textContent='Diario · B';button.onclick=()=>this.open('progression');document.querySelector('.header-actions').prepend(button);
     this.network=new RoomClient(m=>this.message(m),status=>{this.status=status;if(this.online&&status!=='connected'&&this.api.state==='play')this.api.pause();this.hud();});
+    this.equipment=new EquipmentUI(this);
   }
   get online(){return this.network?.active||false;}
   get inCave(){return this.progress.realm!==surface;}
@@ -21,10 +24,10 @@ export class Expansion {
   get saveView(){if(!this.inCave||!this.surfaceWorld)return null;return {...this.surfaceWorld,player:{...this.actor,x:this.progress.returnX,y:this.progress.returnY}};}
   reset() {
     if(this.online)return;
-    this.world=createExpansionWorld(this.data);this.progress=createProgress(this.selected.characterId,this.selected.appearance);this.surfaceWorld=null;this.decorate(true);
+    this.world=createExpansionWorld(this.data);this.progress=createProgress(this.selected.characterId,this.selected.appearance);this.surfaceWorld=null;this.equipment.swing=null;this.equipment.source=null;this.equipment.signature='';this.decorate(true);
   }
   decorate(fresh=false){const p=this.actor,c=character(this.data,this.progress.characterId);p.characterId=c.id;p.appearance={...this.progress.appearance};p.maxHp=this.sheet.maxHp;p.hp=fresh?c.health:Math.min(p.maxHp,p.hp);}
-  inventory(){const panel=document.querySelector('#inventory .modal-panel');if(!panel.querySelector('.advanced-forge-link')){const button=document.createElement('button');button.className='secondary advanced-forge-link';button.textContent='TALLER AVANZADO · PERSONAJE Y PROGRESIÓN · B';button.onclick=()=>{document.getElementById('inventory').classList.add('hidden');this.api.setState('play');this.open('progression');};panel.append(button);}}
+  inventory(){const panel=document.querySelector('#inventory .modal-panel');if(!panel.querySelector('.advanced-forge-link')){const button=document.createElement('button');button.className='secondary advanced-forge-link';button.textContent='TALLER AVANZADO · PERSONAJE Y PROGRESIÓN · B';button.onclick=()=>{document.getElementById('inventory').classList.add('hidden');this.api.setState('play');this.open('progression');};panel.append(button);}this.equipment.renderInventory();}
   serialize(){if(this.inCave)this.storeCave();return {version:1,progress:this.progress,world:this.world,surfaceWorld:this.surfaceWorld};}
   restore(saved) {
     this.progress=migrateProgress(saved?.progress,this.data);this.world=createExpansionWorld(this.data);
@@ -91,12 +94,12 @@ export class Expansion {
   }
   renderRecipes() {
     const el=document.getElementById('advancedRecipes');if(!el)return;const filter=this.filter||'stations';
-    el.innerHTML=catalog(this.data).filter(r=>filter==='stations'?['station','building'].includes(r.kind):filter==='bars'?r.kind==='bar':filter==='tools'?['pick','axe','hoe','sword','bow'].includes(r.kind):filter==='armor'?['helmet','chest','greaves'].includes(r.kind):r.kind==='accessory').map(r=>{const status=craftingState(this.data,this.world,this.actor,this.progress,r);return `<article><h3>${esc(r.name)}</h3><p>${esc(r.description)}<br>Estación: ${r.station}<br>${Object.entries(r.cost).map(([id,n])=>n+' '+this.name(id)).join(' · ')}</p><button class="secondary" data-recipe="${r.id}" ${status.owned||!status.unlocked?'disabled':''}>${status.owned?'EQUIPADO':!status.unlocked?'DESCUBRE EL MINERAL':'FABRICAR'}</button></article>`;}).join('');
+    el.innerHTML=catalog(this.data).filter(r=>filter==='stations'?['station','building','supply'].includes(r.kind):filter==='bars'?r.kind==='bar':filter==='tools'?['pick','axe','hoe','sword','bow','hammer','wand'].includes(r.kind):filter==='armor'?['helmet','chest','greaves'].includes(r.kind):r.kind==='accessory').map(r=>{const status=craftingState(this.data,this.world,this.actor,this.progress,r);return `<article><h3>${esc(r.name)}</h3><p>${esc(r.description)}<br>Estación: ${r.station}<br>${Object.entries(r.cost).map(([id,n])=>n+' '+this.name(id)).join(' · ')}</p><button class="secondary" data-recipe="${r.id}" ${status.owned||!status.unlocked?'disabled':''}>${status.owned?'EQUIPADO':!status.unlocked?'DESCUBRE EL MINERAL':'FABRICAR'}</button></article>`;}).join('');
   }
   action(action,refresh=false) {
     if(this.online){if(!this.network.send({type:'action',action}))this.notice('Esperando reconexión.');return;}
     const result=applyAction(this.data,this.world,this.actor,this.progress,action);this.notice(result.message);
-    if(result.ok){this.actor.harvest=.24;this.actor.toolAction=action.type;this.api.sound(action.type==='potion'?'heal':'harvest');this.api.burst(this.actor.x+14,this.actor.y+25,action.type==='mine'?'#c9d2c1':'#a6c38c',12,110);this.api.save();this.api.updateHUD();}
+    if(result.ok){this.actor.harvest=Math.max(this.actor.harvest,.24);this.actor.toolAction=action.type;this.api.sound(action.type==='potion'?'heal':'harvest');this.api.burst(this.actor.x+14,this.actor.y+25,action.type==='mine'?'#c9d2c1':'#a6c38c',12,110);this.api.save();this.api.updateHUD();}
     if(refresh)this.renderPanel();return result.ok;
   }
   nearest(list,range=80){return list.filter(o=>o.realm===this.progress.realm&&Math.abs(o.x-this.actor.x)<range).sort((a,b)=>Math.abs(a.x-this.actor.x)-Math.abs(b.x-this.actor.x))[0];}
@@ -126,6 +129,7 @@ export class Expansion {
   }
   mine(){const candidates=this.world.blocks.filter(b=>b.alive&&b.realm===this.progress.realm&&Math.abs(b.x+18-(this.actor.x+14))<82&&Math.abs(b.y+18-(this.actor.y+35))<85);candidates.sort((a,b)=>Math.hypot(a.x-this.actor.x,a.y-this.actor.y)-Math.hypot(b.x-this.actor.x,b.y-this.actor.y));if(candidates[0])this.action({type:'mine',target:candidates[0].id});else this.api.say('Acércate a un bloque de la caverna · E junto a una entrada.');}
   key(code,repeat) {
+    if(this.equipment.key(code,repeat))return true;
     if(code==='Escape'&&!this.panel.classList.contains('hidden')){this.close();return true;}
     if(repeat)return false;
     if(code==='KeyB'){this.panel.classList.contains('hidden')?this.open('progression'):this.close();return true;}
@@ -145,6 +149,7 @@ export class Expansion {
     const spirit=this.nearest(this.world.spirits.filter(s=>!s.bound&&s.kind==='hostile'),100);if(spirit){spirit.hp=Math.max(1,spirit.hp-10);this.world.revision++;}
   }
   tick(dt) {
+    this.equipment.tick(dt);
     if(this.online) {
       this.world.time+=dt;
       for(const tree of this.world.trees)if(tree.fall>0)tree.fall=Math.max(.001,tree.fall-dt);
@@ -159,13 +164,13 @@ export class Expansion {
     if(this.inCave)this.actor.x=clamp(this.actor.x,20,1510);
     for(const drop of [...this.world.drops])if(drop.realm===this.progress.realm&&Math.abs(drop.x-this.actor.x)<55)this.action({type:'pickup',target:drop.id});
     this.companionClock+=dt;
-    if(this.companionClock>=1){this.companionClock=0;if(this.inCave&&this.progress.realm==='cave3'&&this.actor.x>1000&&!this.progress.buffs.gills&&!this.sheet.fireResist&&!this.progress.buffs.obsidianSkin)this.api.damagePlayer(3,this.actor.x-10);if(this.progress.spirit==='ember'){const enemy=this.api.enemies.find(e=>!e.dead&&Math.abs(e.x-this.actor.x)<300);if(enemy)this.api.damageEnemy(enemy,8,this.actor.face,-this.world.time);}for(const s of this.world.spirits)if(!s.bound&&s.kind==='hostile'&&s.realm===this.progress.realm&&Math.abs(s.x-this.actor.x)<130)this.api.damagePlayer(5,s.x);}
+    if(this.companionClock>=1){this.companionClock=0;if(this.inCave&&this.progress.realm==='cave3'&&this.actor.x>1000&&!this.progress.buffs.gills&&!this.sheet.fireResist&&!this.progress.buffs.obsidianSkin)this.api.damagePlayer(3,this.actor.x-10);if(activeSpirit(this.progress)==='ember'){const enemy=this.api.enemies.find(e=>!e.dead&&Math.abs(e.x-this.actor.x)<300);if(enemy)this.api.damageEnemy(enemy,8,this.actor.face,-this.world.time);}for(const s of this.world.spirits)if(!s.bound&&s.kind==='hostile'&&s.realm===this.progress.realm&&Math.abs(s.x-this.actor.x)<130)this.api.damagePlayer(5,s.x);}
     const skill=this.progress.skill;
     if(skill){skill.time+=dt;if(skill.time>=.42&&!skill.hit){skill.hit=true;const id=this.progress.characterId,a=this.actor;this.api.burst(a.x+14,a.y+20,id==='samurai'?'#ed8b76':'#acd5b2',40,220);if(id==='samurai'||id==='lumberjack'){for(const e of this.api.enemies)if(!e.dead&&Math.abs(e.x-a.x)<(id==='samurai'?180:125))this.api.damageEnemy(e,id==='samurai'?65:36,a.face,-this.world.time);if(Math.abs(this.api.boss.x-a.x)<180)this.api.damageBoss(65,-this.world.time);}if(id==='farmer'){for(const plot of this.world.farms)if(Math.abs(plot.x-a.x)<200&&plot.stage==='growing')plot.readyAt=Math.min(plot.readyAt,this.world.time+1);a.hp=Math.min(a.maxHp,a.hp+20);}if(id==='cleric'){const s=this.nearest(this.world.spirits.filter(s=>!s.bound),100);if(s)this.action({type:'bind',target:s.id});else a.hp=Math.min(a.maxHp,a.hp+35*this.sheet.healing);}if(id==='wanderer')a.stamina=Math.min(100,a.stamina+40);if(id==='lumberjack'){for(const t of this.world.trees.filter(t=>!t.fallen&&!t.fall&&Math.abs(t.x-a.x)<130)){t.hp=Math.max(1,t.hp-3);this.world.revision++;}}this.api.save();}if(skill.time>1.15)this.progress.skill=null;}
   }
   damageMultiplier(){return this.sheet.damage;}
-  defenseMultiplier(){return Math.max(.2,(1-this.sheet.defense)*(this.progress.buffs.obsidianSkin>0?.75:this.progress.buffs.ironSkin>0?.85:1)*(this.progress.spirit==='warden'?.9:1)*(this.progress.accessories.includes('stone')?.96:1));}
-  solids(){const result=this.world.structures.filter(s=>s.realm===this.progress.realm&&s.kind==='wall').map(s=>({x:s.x-16,y:578,w:32,h:48}));if(this.inCave)result.push(...this.world.blocks.filter(b=>b.realm===this.progress.realm&&b.alive));return result;}
+  defenseMultiplier(){return Math.max(.2,(1-this.sheet.defense)*(this.progress.buffs.obsidianSkin>0?.75:this.progress.buffs.ironSkin>0?.85:1)*(activeSpirit(this.progress)==='warden'?.9:1)*(availableAccessories(this.progress).includes('stone')?.96:1));}
+  solids(){const result=this.world.structures.filter(s=>s.realm===this.progress.realm&&s.kind==='wall').map(s=>({x:s.x-(s.orientation===-1?48:16),y:s.orientation===-1?594:578,w:s.orientation===-1?96:32,h:s.orientation===-1?12:48}));if(this.inCave)result.push(...this.world.blocks.filter(b=>b.realm===this.progress.realm&&b.alive));return result;}
   storeCave(){if(this.inCave)this.world.caves[this.progress.realm]={enemies:structuredClone(this.api.enemies),position:{x:this.actor.x,y:this.actor.y}};}
   activateCave(depth) {
     const realm='cave'+depth;this.progress.realm=realm;document.getElementById('zone-banner').classList.remove('visible');this.api.nodes=[];this.api.enemies=this.world.caves[realm]?.enemies||[this.api.spawnEnemy('crawler',650,null,100+depth*10),this.api.spawnEnemy(depth===3?'knight':'wisp',1130,null,101+depth*10)];this.api.boss={...this.api.boss,dead:true,active:false,x:7340};this.actor.x=90;this.actor.y=572;this.actor.vx=this.actor.vy=0;this.actor.inv=1;this.api.resize();this.api.syncAudio();
@@ -174,6 +179,7 @@ export class Expansion {
   exitCave(){this.storeCave();const world=this.surfaceWorld;this.progress.realm=surface;if(world){this.api.nodes=world.nodes;this.api.enemies=world.enemies;this.api.boss=world.boss;this.api.checkpoint=world.checkpoint;}this.actor.x=this.progress.returnX;this.actor.y=this.progress.returnY;this.actor.vx=this.actor.vy=0;this.surfaceWorld=null;this.api.resize();this.api.syncAudio();this.api.save();}
   hud() {
     if(!this.actor)return;
+    this.equipment?.hud();
     this.renderRoster();
     const connectionStatus=document.getElementById('roomConnectionStatus');if(connectionStatus)connectionStatus.textContent=this.connectionLabel();
     const label=document.querySelector('.vital-label>span');if(label)label.textContent=character(this.data,this.progress.characterId).name.toUpperCase();
@@ -193,11 +199,11 @@ export class Expansion {
     for(const plot of this.world.farms)if(plot.realm===realm){const x=plot.x-cam;ctx.fillStyle=plot.stage==='wild'?'#3b4935':'#6c5039';ctx.beginPath();ctx.ellipse(x,624,18,5,0,0,Math.PI*2);ctx.fill();if(plot.stage==='growing'){const growth=clamp(1-(plot.readyAt-this.world.time)/40,.1,1);ctx.strokeStyle='#8aaa70';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x,624);ctx.lineTo(x,624-25*growth);ctx.moveTo(x,617);ctx.quadraticCurveTo(x-18*growth,604,x-7*growth,606);ctx.moveTo(x,614);ctx.quadraticCurveTo(x+17*growth,600,x+8*growth,603);ctx.stroke();if(this.world.time>=plot.readyAt){ctx.fillStyle='#d5c39b';ctx.beginPath();ctx.arc(x,599,4,0,Math.PI*2);ctx.fill();}}}
     if(!this.inCave)for(const [i,entry]of [430,3100,5600].entries()){const x=entry-cam;ctx.fillStyle='#131c25';ctx.beginPath();ctx.ellipse(x,617,31,20,0,Math.PI,0);ctx.fill();ctx.strokeStyle='#69766b';ctx.lineWidth=5;ctx.stroke();ctx.fillStyle='#c8c09c';ctx.font='11px Segoe UI';ctx.textAlign='center';ctx.fillText('E · CAVERNA '+(i+1),x,583);ctx.textAlign='left';}
     for(const b of this.world.blocks)if(b.alive&&b.realm===realm&&b.x-cam>-40&&b.x-cam<width+40){const m=this.data.materials.find(m=>m.id===b.material),x=b.x-cam,y=b.y;ctx.fillStyle='#3c464b';ctx.beginPath();ctx.moveTo(x,y+4);ctx.lineTo(x+28,y);ctx.lineTo(x+36,y+14);ctx.lineTo(x+32,y+36);ctx.lineTo(x+4,y+34);ctx.closePath();ctx.fill();ctx.fillStyle=m.color;for(let j=0;j<5;j++){const xx=x+6+j*5,yy=y+8+(j*7%19);ctx.beginPath();ctx.moveTo(xx,yy-4);ctx.lineTo(xx+4,yy);ctx.lineTo(xx+1,yy+6);ctx.lineTo(xx-3,yy+1);ctx.fill();}if(b.hp<b.maxHp){ctx.strokeStyle='#0a171d';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x+18,y);ctx.lineTo(x+12,y+14);ctx.lineTo(x+21,y+22);ctx.lineTo(x+15,y+36);ctx.stroke();}}
-    for(const s of this.world.structures)if(s.realm===realm){const x=s.x-cam;ctx.fillStyle=s.kind==='forge'?'#7e8171':'#725539';if(s.kind==='torch'){ctx.fillRect(x-2,591,4,35);this.light(ctx,x,587,80,'#edb45d');}else{ctx.fillRect(x-19,603,38,6);ctx.fillRect(x-16,609,5,17);ctx.fillRect(x+11,609,5,17);if(s.kind==='wall'){for(let j=0;j<5;j++){ctx.beginPath();ctx.moveTo(x-16+j*7,626);ctx.lineTo(x-16+j*7,588);ctx.lineTo(x-13+j*7,578);ctx.lineTo(x-10+j*7,588);ctx.lineTo(x-10+j*7,626);ctx.fill();}}if(s.kind==='forge'){ctx.fillStyle='#4e5755';ctx.beginPath();ctx.arc(x,607,19,Math.PI,0);ctx.fill();this.light(ctx,x,605,30,'#e8a267');}if(s.kind==='alchemy'){ctx.fillStyle='#9fc3ac';ctx.beginPath();ctx.ellipse(x,594,7,10,0,0,Math.PI*2);ctx.fill();ctx.fillRect(x-3,579,6,9);}}}
+    for(const s of this.world.structures)if(s.realm===realm){const x=s.x-cam;if(s.orientation===-1){ctx.fillStyle='#d8b575';ctx.fillRect(x-3,600,6,3);}if(s.kind==='torch')this.light(ctx,x,s.y-39,120,'#edb45d');ctx.fillStyle=s.kind==='forge'?'#7e8171':'#725539';if(s.kind==='torch'){ctx.fillRect(x-2,s.y-35,4,35);ctx.fillStyle='#f1bd66';ctx.fillRect(x-5,s.y-43,10,10);this.light(ctx,x,s.y-39,80,'#edb45d');}else{ctx.fillRect(x-19,603,38,6);ctx.fillRect(x-16,609,5,17);ctx.fillRect(x+11,609,5,17);if(s.kind==='wall'&&s.orientation===-1){ctx.fillRect(x-48,594,96,10);ctx.fillStyle='#bfa275';ctx.fillRect(x-46,594,92,2);}else if(s.kind==='wall'){for(let j=0;j<5;j++){ctx.beginPath();ctx.moveTo(x-16+j*7,626);ctx.lineTo(x-16+j*7,588);ctx.lineTo(x-13+j*7,578);ctx.lineTo(x-10+j*7,588);ctx.lineTo(x-10+j*7,626);ctx.fill();}}if(s.kind==='forge'){ctx.fillStyle='#4e5755';ctx.beginPath();ctx.arc(x,607,19,Math.PI,0);ctx.fill();this.light(ctx,x,605,30,'#e8a267');}if(s.kind==='alchemy'){ctx.fillStyle='#9fc3ac';ctx.beginPath();ctx.ellipse(x,594,7,10,0,0,Math.PI*2);ctx.fill();ctx.fillRect(x-3,579,6,9);}}}
     for(const chest of this.world.chests)if(chest.realm===realm){ctx.fillStyle=chest.opened?'#42382c':'#94734a';ctx.fillRect(chest.x-cam-15,607,30,19);ctx.strokeStyle='#d0b77f';ctx.strokeRect(chest.x-cam-15,607,30,19);ctx.fillStyle='#d2bd85';ctx.fillRect(chest.x-cam-2,611,4,7);}
     for(const drop of this.world.drops)if(drop.realm===realm){ctx.save();ctx.translate(drop.x-cam,drop.y-8+Math.sin(time*3)*2);ctx.rotate(-.3);ctx.fillStyle='#af8d59';ctx.fillRect(-9,-3,18,7);ctx.fillStyle='#d7c18c';ctx.fillRect(5,-3,3,7);ctx.restore();}
     for(const s of this.world.spirits)if(!s.bound&&s.realm===realm)this.drawSpirit(ctx,s.x-cam,s.y+Math.sin(time*2)*5,s.kind==='hostile'?'#df927d':'#9ad3bf',time);
-    if(this.progress.spirit)this.drawSpirit(ctx,this.actor.x-cam-30*this.actor.face,this.actor.y+10+Math.sin(time*3)*6,this.progress.spirit==='ember'?'#e9a276':'#b3dbcc',time);
+    if(activeSpirit(this.progress))this.drawSpirit(ctx,this.actor.x-cam-30*this.actor.face,this.actor.y+10+Math.sin(time*3)*6,this.progress.spirit==='ember'?'#e9a276':'#b3dbcc',time);
     if(this.progress.consume>0)this.light(ctx,this.actor.x+14-cam,this.actor.y+25,60,'#a6d6a5');
     for(const remote of this.remotes.values())if(remote.realm===realm){this.api.drawCharacter(remote);ctx.fillStyle='#e1dbbd';ctx.font='12px Segoe UI';ctx.textAlign='center';ctx.fillText(remote.name,remote.x+14-cam,remote.y-18);ctx.fillStyle='#253b38';ctx.fillRect(remote.x-6-cam,remote.y-10,40,3);ctx.fillStyle='#9cbf9d';ctx.fillRect(remote.x-6-cam,remote.y-10,40*remote.hp/remote.maxHp,3);ctx.textAlign='left';}
     if(this.progress.skill){const t=this.progress.skill.time,actor=this.actor;ctx.save();ctx.translate(actor.x+14-cam,actor.y+25);ctx.scale(actor.face,1);ctx.strokeStyle=this.progress.characterId==='samurai'?'#f6b4a0':'#b5e0bb';ctx.lineWidth=t<.42?2:7;ctx.globalAlpha=Math.max(0,1-t/1.15);ctx.beginPath();ctx.arc(0,0,t<.42?28:120,(t-.4)*4-1.5,(t-.4)*4+.7);ctx.stroke();ctx.restore();}
@@ -205,8 +211,15 @@ export class Expansion {
   light(ctx,x,y,r,color){const g=ctx.createRadialGradient(x,y,0,x,y,r);g.addColorStop(0,color+'55');g.addColorStop(1,color+'00');ctx.fillStyle=g;ctx.fillRect(x-r,y-r,r*2,r*2);}
   drawSpirit(ctx,x,y,color,time){this.light(ctx,x,y,43,color);ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(x,y-16);ctx.bezierCurveTo(x+19,y-8,x+11,y+9,x+7,y+13);ctx.lineTo(x,y+8);ctx.lineTo(x-7,y+13);ctx.bezierCurveTo(x-13,y+5,x-16,y-8,x,y-16);ctx.fill();ctx.fillStyle='#263e41';ctx.fillRect(x-6,y-4,3,3);ctx.fillRect(x+3,y-4,3,3);}
   afterRender(ctx,cam,width,height,time) {
-    if(this.inCave){const radius=this.progress.accessories.includes('coal')?400:280;const x=this.actor.x+14-cam,y=this.actor.y+25;const darkness=ctx.createRadialGradient(x,y,35,x,y,radius);darkness.addColorStop(0,'#01050a00');darkness.addColorStop(1,'#01050ac9');ctx.fillStyle=darkness;ctx.fillRect(0,0,width,height);}
-    if(this.previewing){const target=document.getElementById('characterPreview');if(target)this.api.preview(this.previewing,target,time);}
+    if(this.inCave){
+      const mask=this.darknessMask||(this.darknessMask=document.createElement('canvas'));if(mask.width!==Math.ceil(width)||mask.height!==Math.ceil(height)){mask.width=Math.ceil(width);mask.height=Math.ceil(height);}
+      const g=mask.getContext('2d');g.globalCompositeOperation='source-over';g.clearRect(0,0,mask.width,mask.height);g.fillStyle='#01050ae0';g.fillRect(0,0,width,height);g.globalCompositeOperation='destination-out';
+      const clearLight=(x,y,r)=>{const light=g.createRadialGradient(x,y,30,x,y,r);light.addColorStop(0,'#000');light.addColorStop(1,'#0000');g.fillStyle=light;g.fillRect(x-r,y-r,r*2,r*2);};
+      const heldTorch=this.equipment.held==='torch'&&(this.progress.inventory.torch||0)>0;clearLight(this.actor.x+14-cam,this.actor.y+25,heldTorch?430:availableAccessories(this.progress).includes('coal')?350:200);
+      for(const torch of this.world.structures)if(torch.realm===this.progress.realm&&torch.kind==='torch'&&Math.abs(torch.x-cam-width/2)<width/2+200)clearLight(torch.x-cam,torch.y-39,200);
+      ctx.drawImage(mask,0,0);
+    }
+    if(this.inCave){for(const torch of this.world.structures.filter(s=>s.realm===this.progress.realm&&s.kind==='torch')){ctx.save();ctx.globalCompositeOperation='screen';this.light(ctx,torch.x-cam,torch.y-39,170,'#edb45d');ctx.restore();}}if(this.previewing){const target=document.getElementById('characterPreview');if(target)this.api.preview(this.previewing,target,time);}
   }
   drawCostume(g,p,pose,breathe) {
     const id=p.characterId||'wanderer',color=p.appearance?.color||character(this.data,id).color;
@@ -241,13 +254,13 @@ export class Expansion {
     if(m.type==='chat'){this.messages.push({name:m.name,text:m.text});if(this.messages.length>40)this.messages.shift();if(this.tab==='online'&&!this.panel.classList.contains('hidden'))this.renderPanel();return;}
     if(m.type==='welcome'){this.previous='play';this.panel.classList.add('hidden');this.api.startOnline();}
     if(m.type==='welcome'||m.type==='snapshot') {
-      const snapshot=m.snapshot;if(!snapshot)return;
+      const snapshot=m.snapshot;if(!snapshot)return;this.serverFeatures=snapshot.features||{};
       if(snapshot.world)this.world=snapshot.world;
-      if(snapshot.self){const a=snapshot.self,realm=this.progress.realm;this.progress=migrateProgress(a.progress,this.data);const position={x:this.actor.x,y:this.actor.y};for(const key of ['hp','maxHp','wood','ore','shard','potions','arrows','weapon','gear','stamina'])if(a[key]!==undefined)this.actor[key]=a[key];this.decorate();if(m.type==='welcome'||realm!==this.progress.realm||a.correct){this.actor.x=a.x;this.actor.y=a.y;this.actor.vx=this.actor.vy=0;this.api.resize();}else Object.assign(this.actor,position);if(a.hp<=0&&this.api.state==='play'){this.actor.deadTime=0;this.api.setState('dying');}if(a.hp>0&&['dead','dying'].includes(this.api.state)){document.getElementById('overlay').classList.add('hidden');this.api.setState('play');}if(a.won&&this.api.state!=='won')this.api.win();}
+      if(snapshot.self){const a=snapshot.self,realm=this.progress.realm;const priorLoadout=this.progress.loadout;this.progress=migrateProgress(a.progress,this.data);if(!this.serverFeatures.loadout){let savedLayout;try{savedLayout=JSON.parse(sessionStorage.getItem('umbra.online.loadout.'+this.network.options?.room));}catch{}this.progress.loadout=migrateLoadout(savedLayout||priorLoadout);}const position={x:this.actor.x,y:this.actor.y};for(const key of ['hp','maxHp','wood','ore','shard','potions','arrows','weapon','gear','stamina'])if(a[key]!==undefined)this.actor[key]=a[key];this.decorate();if(m.type==='welcome'||realm!==this.progress.realm||a.correct){this.actor.x=a.x;this.actor.y=a.y;this.actor.vx=this.actor.vy=0;this.api.resize();}else Object.assign(this.actor,position);if(a.hp<=0&&this.api.state==='play'){this.actor.deadTime=0;this.api.setState('dying');}if(a.hp>0&&['dead','dying'].includes(this.api.state)){document.getElementById('overlay').classList.add('hidden');this.api.setState('play');}if(a.won&&this.api.state!=='won')this.api.win();}
       if(snapshot.self?.checkpoint!==undefined)this.api.checkpoint=snapshot.self.checkpoint;
       if(snapshot.enemies){const previous=new Map(this.api.enemies.map(e=>[e.id,e]));this.api.enemies=snapshot.enemies.map(e=>{const old=previous.get(e.id);if(old&&e.hp<old.hp)this.api.burst(e.x+e.w/2,e.y+20,'#d7bd94',7,100);return {...e,targetX:e.x,targetY:e.y,x:old?.x??e.x,y:old?.y??e.y};});}
       if(snapshot.nodes)this.api.nodes=snapshot.nodes;
-      if(snapshot.projectiles)this.api.projectiles=snapshot.projectiles.map(q=>({...q,owner:q.kind==='arrow'?'player':'enemy'}));
+      if(snapshot.projectiles)this.api.projectiles=snapshot.projectiles.map(q=>({...q,owner:['arrow','magic'].includes(q.kind)?'player':'enemy'}));
       if(snapshot.boss)this.api.boss=snapshot.boss;
       const live=new Set();for(const p of snapshot.players||[])if(p.id!==this.network.id&&p.connected){live.add(p.id);let remote=this.remotes.get(p.id);if(!remote){remote={...this.api.makePlayer(),...p,motion:{clock:0,gait:0,move:0,run:0,lean:0,state:'idle',stateTime:0,trailClock:0}};this.remotes.set(p.id,remote);}Object.assign(remote,{...p,targetX:p.x,targetY:p.y,x:remote.x,y:remote.y,motion:remote.motion,characterId:p.characterId,appearance:p.appearance});remote.motion.move=Math.abs(p.vx||0)>10?1:0;}
       for(const id of this.remotes.keys())if(!live.has(id))this.remotes.delete(id);this.api.updateHUD();this.api.syncAudio();

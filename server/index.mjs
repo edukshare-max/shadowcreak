@@ -7,7 +7,8 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { geometry, createActors, createWorldAlgorithms } from '../src/world-core.js';
 import { createProgress, createExpansionWorld, character, stats, applyAction, advanceWorld, advanceProgress, resourceAmount, clamp } from '../src/expansion-rules.js';
 import { validateGameData } from '../src/data-schema.js';
-import { validateExpansion } from '../src/expansion-rules.js';
+import { validateExpansion,migrateProgress } from '../src/expansion-rules.js';
+import {synchronizeLoadout,applyLoadoutAction,itemCounts,toolInfo,availableAccessories,activeSpirit} from '../src/loadout-rules.js';
 
 const project=fileURLToPath(new URL('../',import.meta.url));
 const gameData=validateGameData(JSON.parse(await readFile(resolve(project,'data/game-data.json'),'utf8')));
@@ -30,9 +31,9 @@ function realmWorld(realm) {
 function createRoom(code){return {code,world:createExpansionWorld(expansionData),realms:Object.fromEntries(['surface','cave1','cave2','cave3'].map(r=>[r,realmWorld(r)])),players:[],attackCounter:1,dirty:true};}
 function createPlayer(name,id,appearance) {
   const actor=createActors(gameData,groundAt).player();actor.id=randomUUID();actor.token=randomBytes(32).toString('hex');actor.name=safeName(name);actor.progress=createProgress(character(expansionData,id).id,appearance);
-  actor.maxHp=character(expansionData,id).health;actor.hp=actor.maxHp;actor.connected=false;actor.sequence=0;actor.checkpoint=0;actor.lastMove=Date.now();actor.correct=true;actor.comboClock=0;actor.deadClock=0;return actor;
+  actor.maxHp=character(expansionData,id).health;actor.hp=actor.maxHp;actor.connected=false;actor.sequence=0;actor.checkpoint=0;actor.lastMove=Date.now();actor.correct=true;actor.comboClock=0;actor.deadClock=0;synchronizeLoadout(actor.progress,actor);return actor;
 }
-function safePlayer(p){return {id:p.id,name:p.name,x:p.x,y:p.y,vx:p.vx,vy:p.vy,face:p.face,hp:p.hp,maxHp:p.maxHp,w:p.w,h:p.h,ground:p.ground,weapon:p.weapon,gear:p.gear,atk:p.atk,atkMax:p.atkMax,combo:p.combo,dash:p.dash,hurt:p.hurt,harvest:p.harvest,inv:p.inv,deadTime:p.deadClock,characterId:p.progress.characterId,appearance:p.progress.appearance,expansionArmor:p.progress.armor,realm:p.progress.realm,skill:p.progress.skill,connected:p.connected,checkpoint:p.checkpoint};}
+function safePlayer(p){return {id:p.id,name:p.name,x:p.x,y:p.y,vx:p.vx,vy:p.vy,face:p.face,hp:p.hp,maxHp:p.maxHp,w:p.w,h:p.h,ground:p.ground,weapon:p.weapon,gear:p.gear,atk:p.atk,atkMax:p.atkMax,combo:p.combo,dash:p.dash,hurt:p.hurt,harvest:p.harvest,heldItem:p.heldItem,actionItem:p.actionItem,toolAction:p.toolAction,toolDuration:p.toolDuration,inv:p.inv,deadTime:p.deadClock,characterId:p.progress.characterId,appearance:p.progress.appearance,expansionArmor:Object.fromEntries(Object.entries(p.progress.armor).map(([part,rank])=>[part,p.progress.loadout?.equipped[part]===false?0:rank])),realm:p.progress.realm,skill:p.progress.skill,connected:p.connected,checkpoint:p.checkpoint};}
 
 export async function startServer(options={}) {
   const rooms=new Map(),loading=new Map(),sockets=new Map(),versions=new WeakMap();
@@ -61,24 +62,25 @@ export async function startServer(options={}) {
   async function getRoom(code){
     if(rooms.has(code))return rooms.get(code);
     if(loading.has(code))return loading.get(code);
-    const job=(async()=>{try{const saved=JSON.parse(await readFile(resolve(storage,code+'.json'),'utf8'));if(saved.version!==1||saved.code!==code)return null;const room={...saved,dirty:false};for(const p of room.players){p.connected=false;p.inv=0;p.activeAttack=null;p.lastMove=Date.now();}rooms.set(code,room);return room;}catch{return null;}})();loading.set(code,job);try{return await job;}finally{loading.delete(code);}
+    const job=(async()=>{try{const saved=JSON.parse(await readFile(resolve(storage,code+'.json'),'utf8'));if(saved.version!==1||saved.code!==code)return null;const room={...saved,dirty:false};for(const p of room.players){p.progress=migrateProgress(p.progress,expansionData);p.connected=false;p.inv=0;p.activeAttack=null;p.pendingTool=null;p.lastMove=Date.now();}rooms.set(code,room);return room;}catch{return null;}})();loading.set(code,job);try{return await job;}finally{loading.delete(code);}
   }
   function snapshot(room,actor,socket,full=false){
+    synchronizeLoadout(actor.progress,actor);
     const realm=room.realms[actor.progress.realm],previous=versions.get(socket);
     const update=full||previous?.revision!==room.world.revision||previous?.realm!==actor.progress.realm;
     versions.set(socket,{revision:room.world.revision,realm:actor.progress.realm});
-    const result={self:{...safePlayer(actor),progress:actor.progress,wood:actor.wood,ore:actor.ore,shard:actor.shard,potions:actor.potions,arrows:actor.arrows,stamina:actor.stamina,correct:actor.correct,won:actor.won},players:room.players.filter(p=>p.connected).map(safePlayer),enemies:realm.enemies.filter(e=>Math.abs(e.x-actor.x)<1500),boss:realm.boss,nodes:realm.nodes,projectiles:realm.projectiles};
+    const result={features:{loadout:1},self:{...safePlayer(actor),progress:actor.progress,wood:actor.wood,ore:actor.ore,shard:actor.shard,potions:actor.potions,arrows:actor.arrows,stamina:actor.stamina,correct:actor.correct,won:actor.won},players:room.players.filter(p=>p.connected).map(safePlayer),enemies:realm.enemies.filter(e=>Math.abs(e.x-actor.x)<1500),boss:realm.boss,nodes:realm.nodes,projectiles:realm.projectiles};
     if(update)result.world=room.world;actor.correct=false;return result;
   }
   function broadcast(room,message){for(const p of room.players){const socket=sockets.get(p.id);if(socket)send(socket,message);}}
   function damagePlayer(actor,amount,source){
     if(actor.hp<=0||actor.inv>0)return false;const sheet=stats(expansionData,actor.progress,actor),buffs=actor.progress.buffs;
-    const reduction=(actor.gear.armor?.72:1)*(1-sheet.defense)*(buffs.obsidianSkin>0?.75:buffs.ironSkin>0?.85:1)*(actor.progress.spirit==='warden'?.9:1)*(actor.progress.accessories.includes('stone')?.96:1);
+    const reduction=(actor.gear.armor&&actor.progress.loadout?.equipped.chest!==false?0.72:1)*(1-sheet.defense)*(buffs.obsidianSkin>0?.75:buffs.ironSkin>0?.85:1)*(activeSpirit(actor.progress)==='warden'?.9:1)*(availableAccessories(actor.progress).includes('stone')?.96:1);
     actor.hp=Math.max(0,actor.hp-Math.max(1,Math.round(amount*reduction)));actor.inv=.82;actor.hurt=.34;if(actor.hp===0)actor.deadClock=0;return true;
   }
   function damageEnemy(room,actor,enemy,amount){if(enemy.dead)return;enemy.hp=Math.max(0,enemy.hp-amount*stats(expansionData,actor.progress,actor).damage);enemy.hit=.16;enemy.stun=.15;if(enemy.hp===0){enemy.dead=true;enemy.death=0;actor.shard+=enemy.type==='knight'?4:2;room.dirty=true;}}
   function damageBoss(room,actor,boss,amount){if(boss.dead||!boss.active||boss.mode==='phase')return;boss.hp=Math.max(0,boss.hp-amount*stats(expansionData,actor.progress,actor).damage);boss.hit=.15;if(boss.hp===0){boss.dead=true;boss.mode='dead';actor.shard+=20;room.dirty=true;}}
-  function equip(actor,weapon){if(![0,1,2].includes(weapon)||weapon===1&&!actor.gear.spear||weapon===2&&!actor.gear.bow)return false;actor.weapon=weapon;return true;}
+  function equip(actor,weapon){if(actor.progress.tools.bow>0)actor.gear.bow=true;if(![0,1,2].includes(weapon)||weapon===1&&!actor.gear.spear||weapon===2&&!actor.gear.bow)return false;actor.weapon=weapon;return true;}
   function attack(room,actor,message){
     if(actor.hp<=0||actor.atk>0||actor.dash>0||actor.hurt>.17||!equip(actor,message.weapon))return;
     const cost=actor.weapon===1?20:actor.weapon===2?16:14;if(actor.stamina<cost||actor.weapon===2&&actor.arrows<1)return;
@@ -86,6 +88,28 @@ export async function startServer(options={}) {
     actor.activeAttack={time:0,id:room.attackCounter++,hits:[],weapon:actor.weapon,angle:Number.isFinite(message.aim)?clamp(message.aim,-Math.PI,Math.PI):0};room.dirty=true;
   }
   function legacyCraft(room,actor,id){const recipe=gameData.recipes.find(r=>r.id===id);if(!recipe||recipe.once&&actor.gear[id]||!Object.entries(recipe.cost).every(([key,n])=>actor[key]>=n))return false;for(const [key,n]of Object.entries(recipe.cost))actor[key]-=n;if(recipe.once)actor.gear[id]=true;if(id==='armor'){actor.maxHp+=25;actor.hp=Math.min(actor.maxHp,actor.hp+25);}if(id==='bow'||id==='arrows')actor.arrows+=20;if(id==='potion')actor.potions++;room.dirty=true;return true;}
+  function toolImpact(room,actor,id,angle){
+    const p=actor.progress,world=room.world,realm=room.realms[p.realm],info=toolInfo(id,p,actor);
+    const near=list=>list.filter(o=>o.realm===p.realm&&Math.abs(o.x-actor.x)<(info?.range||80)&&Math.abs((o.y||626)-(actor.y+54))<100).sort((a,b)=>Math.abs(a.x-actor.x)-Math.abs(b.x-actor.x))[0];
+    const act=action=>{const result=applyAction(expansionData,world,actor,p,action);send(sockets.get(actor.id),{type:'result',...result});};
+    if(id==='pick'&&p.realm!=='surface'){
+      const block=near(world.blocks.filter(b=>b.alive));if(block)act({type:'mine',target:block.id});
+    }else if(id==='pick'||id==='axe'){
+      const tree=id==='axe'&&near(world.trees.filter(t=>!t.fallen&&!t.fall));
+      if(tree)act({type:'chop',target:tree.id});
+      else{const node=realm.nodes.filter(n=>n.alive&&(id==='axe'?n.type==='wood':n.type!=='wood')&&Math.abs(n.x-actor.x-14)<90&&Math.abs(n.y-actor.y-54)<70).sort((a,b)=>Math.abs(a.x-actor.x)-Math.abs(b.x-actor.x))[0];if(node){node.hp-=1+(p.tools[id]||0)*.15;node.hit=.18;if(node.hp<=0){node.alive=false;const key=node.type==='wood'?'wood':node.type==='ore'?'ore':'shard';actor[key]+=key==='wood'?5:key==='ore'?4:3;}}}
+    }else if(id==='hammer'){const building=near(world.structures);if(building)act({type:'modify',target:building.id});}
+    else if(id==='torch')act({type:'placeTorch'});
+    else if(id==='wand'&&actor.shard>0){actor.shard--;realm.projectiles.push({x:actor.x+14+actor.face*25,y:actor.y+23,vx:Math.cos(angle)*actor.face*info.range,vy:Math.sin(angle)*info.range,w:12,h:12,life:1.5,kind:'magic',damage:info.damage,owner:actor.id});}
+    else if(id==='elixir'&&actor.potions>0&&actor.hp<actor.maxHp){actor.potions--;actor.hp=Math.min(actor.maxHp,actor.hp+55);}
+    else if(id.startsWith('potion_'))act({type:'potion',potion:id.slice(7)});
+    else if(id==='hoe'||id==='seed'){const farm=near(world.farms);if(farm)act({type:'farm',target:farm.id});}
+    if(id==='axe'||id==='hammer'){
+      for(const e of realm.enemies)if(!e.dead&&(e.x-actor.x)*actor.face>-15&&Math.abs(e.x-actor.x)<info.range&&Math.abs(e.y-actor.y)<65)damageEnemy(room,actor,e,info.damage);
+      if(Math.abs(realm.boss.x-actor.x)<info.range)damageBoss(room,actor,realm.boss,info.damage);
+    }
+    room.dirty=true;
+  }
   function interact(room,actor){
     if(actor.hp<=0||actor.harvest>0||actor.atk>0||actor.dash>0)return;
     const p=actor.progress,world=room.world,realm=room.realms[p.realm],near=list=>list.filter(e=>e.realm===p.realm&&Math.abs(e.x-actor.x)<55).sort((a,b)=>Math.abs(a.x-actor.x)-Math.abs(b.x-actor.x))[0];
@@ -136,10 +160,22 @@ export async function startServer(options={}) {
       if(message.type==='save'){room.dirty=true;return;}
       if(message.type==='respawn'){if(actor.hp>0||actor.deadClock<1.3)return;actor.progress.realm='surface';actor.x=geometry.camps[actor.checkpoint].x+30;actor.y=572;actor.hp=actor.maxHp;actor.shard=Math.floor(actor.shard*.8);actor.stamina=100;actor.potions=Math.max(2,actor.potions);actor.correct=true;actor.inv=1.5;actor.activeAttack=null;room.dirty=true;return;}
       if(actor.hp<=0)return;
+      if(message.type==='loadout'){
+        const result=applyLoadoutAction(actor.progress,actor,message.action);
+        if(result.ok){if(!actor.atk&&!actor.harvest){const id=actor.progress.loadout.hotbar[actor.progress.loadout.selected];actor.heldItem=id;actor.weapon=id==='spear'?1:id==='bow'?2:0;}room.dirty=true;}
+        else send(socket,{type:'result',...result});return;
+      }
+      if(message.type==='toolUse'){
+        const l=synchronizeLoadout(actor.progress,actor),id=message.item;
+        if(typeof id!=='string'||id!==l.hotbar[l.selected]||!itemCounts(actor.progress,actor)[id]||actor.atk>0||actor.harvest>0||actor.dash>0||actor.hurt>.17||actor.pendingTool)return;
+        const info=toolInfo(id,actor.progress,actor),duration=info?.duration||.3;
+        actor.actionItem=actor.heldItem=id;actor.harvest=actor.toolDuration=duration;actor.toolAction=id==='pick'?'mine':id==='axe'?'chop':id;
+        actor.pendingTool={id,time:0,duration,angle:Number.isFinite(message.aim)?clamp(message.aim,-Math.PI,Math.PI):0};return;
+      }
       if(message.type==='move'){
         if(![message.x,message.y,message.vx,message.vy].every(Number.isFinite))return fail(socket,'Movimiento no válido.');
         const elapsed=clamp((now-actor.lastMove)/1000,.02,.3),maxSpeed=actor.dash>0?720:380;
-        const solids=room.world.blocks.filter(b=>b.alive&&b.realm===actor.progress.realm).concat(room.world.structures.filter(s=>s.kind==='wall'&&s.realm===actor.progress.realm).map(s=>({x:s.x-16,y:578,w:32,h:48})));
+        const solids=room.world.blocks.filter(b=>b.alive&&b.realm===actor.progress.realm).concat(room.world.structures.filter(s=>s.kind==='wall'&&s.realm===actor.progress.realm).map(s=>({x:s.x-(s.orientation===-1?48:16),y:s.orientation===-1?594:578,w:s.orientation===-1?96:32,h:s.orientation===-1?12:48})));
         const blocked=solids.some(b=>intersect({x:message.x,y:message.y,w:28,h:54},b)&&!intersect(actor,b));
         if(Math.abs(message.x-actor.x)>maxSpeed*elapsed+15||Math.abs(message.y-actor.y)>1050*elapsed+25||message.x<15||message.x>(actor.progress.realm==='surface'?7875:1510)||message.y<80||message.y>572||blocked){actor.correct=true;return;}
         actor.vx=clamp(message.vx,-720,720);actor.vy=clamp(message.vy,-750,1000);actor.x=message.x;actor.y=message.y;actor.face=message.face===-1?-1:1;actor.ground=!!message.ground;actor.lastMove=now;room.dirty=true;return;
@@ -159,10 +195,11 @@ export async function startServer(options={}) {
     const alive=room.players.filter(p=>p.connected&&p.hp>0);advanceWorld(room.world,dt);
     for(const actor of room.players.filter(p=>p.connected)){
       for(const k of ['inv','hurt','dash','dashCd','atk','harvest','staminaDelay','comboClock'])actor[k]=Math.max(0,(actor[k]||0)-dt);
+      if(actor.pendingTool){actor.pendingTool.time+=dt;if(actor.hp<=0||actor.hurt>0||actor.dash>0)actor.pendingTool=null;else if(actor.pendingTool.time>=actor.pendingTool.duration*.43){toolImpact(room,actor,actor.pendingTool.id,actor.pendingTool.angle);actor.pendingTool=null;}}
       if(actor.hp<=0){actor.deadClock+=dt;continue;}
       advanceProgress(expansionData,room.world,actor,actor.progress,dt);
       actor.environmentClock=(actor.environmentClock||0)+dt;
-      if(actor.environmentClock>=1){actor.environmentClock=0;const p=actor.progress,sheet=stats(expansionData,p,actor),realm=room.realms[p.realm];if(p.realm==='cave3'&&actor.x>1000&&!p.buffs.gills&&!p.buffs.obsidianSkin&&!sheet.fireResist)damagePlayer(actor,3,actor.x-10);if(p.spirit==='ember'){const enemy=realm.enemies.find(e=>!e.dead&&Math.abs(e.x-actor.x)<300);if(enemy)damageEnemy(room,actor,enemy,8);}for(const spirit of room.world.spirits)if(!spirit.bound&&spirit.kind==='hostile'&&spirit.realm===p.realm&&Math.abs(spirit.x-actor.x)<130)damagePlayer(actor,5,spirit.x);}
+      if(actor.environmentClock>=1){actor.environmentClock=0;const p=actor.progress,sheet=stats(expansionData,p,actor),realm=room.realms[p.realm];if(p.realm==='cave3'&&actor.x>1000&&!p.buffs.gills&&!p.buffs.obsidianSkin&&!sheet.fireResist)damagePlayer(actor,3,actor.x-10);if(activeSpirit(p)==='ember'){const enemy=realm.enemies.find(e=>!e.dead&&Math.abs(e.x-actor.x)<300);if(enemy)damageEnemy(room,actor,enemy,8);}for(const spirit of room.world.spirits)if(!spirit.bound&&spirit.kind==='hostile'&&spirit.realm===p.realm&&Math.abs(spirit.x-actor.x)<130)damagePlayer(actor,5,spirit.x);}
       if(actor.staminaDelay===0&&actor.atk===0&&actor.dash===0)actor.stamina=Math.min(100,actor.stamina+31*dt);
       if(Math.abs(actor.vx)>245&&actor.dash===0)actor.stamina=Math.max(0,actor.stamina-17*dt);
       for(const drop of [...room.world.drops])if(drop.realm===actor.progress.realm&&Math.abs(drop.x-actor.x)<55)applyAction(expansionData,room.world,actor,actor.progress,{type:'pickup',target:drop.id});

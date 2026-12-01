@@ -1,4 +1,5 @@
 // Reglas compartidas: no dependen del navegador ni de la red.
+import {createLoadout,migrateLoadout,applyLoadoutAction,availableAccessories,activeSpirit,toolInfo} from './loadout-rules.js';
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export const surface = 'surface';
 export function validateExpansion(data) {
@@ -18,7 +19,7 @@ export function validateExpansion(data) {
 }
 export const character = (data, id) => data.characters.find(c => c.id === id) || data.characters[0];
 export function createProgress(id = 'wanderer', appearance = {}) {
-  return { characterId: id, appearance: { outfit:'traveler', color: '', ...appearance }, inventory:{seed:6}, discovered:[], tools:{pick:1,axe:0,hoe:0,sword:0,bow:0}, armor:{helmet:0,chest:0,greaves:0}, accessories:[], buffs:{}, potionCooldown:0, skillCooldown:0, actionCooldown:0, skill:null, spirit:null, realm:surface, returnX:430, returnY:572 };
+  return { characterId: id, appearance: { outfit:'traveler', color: '', ...appearance }, inventory:{seed:6,torch:3}, discovered:[], tools:{pick:1,axe:0,hoe:0,sword:0,bow:0,hammer:0,wand:0}, armor:{helmet:0,chest:0,greaves:0}, accessories:[], loadout:createLoadout(), buffs:{}, potionCooldown:0, skillCooldown:0, actionCooldown:0, skill:null, spirit:null, realm:surface, returnX:430, returnY:572 };
 }
 export function migrateProgress(value, data) {
   const p = createProgress(character(data, value?.characterId).id);
@@ -32,6 +33,7 @@ export function migrateProgress(value, data) {
   p.accessories = (value.accessories || []).filter(x => ['diamond','stone','coal'].includes(x));
   p.realm = /^cave[123]$/.test(value.realm) ? value.realm : surface;
   p.returnX = clamp(Number(value.returnX) || 430, 20, 7800);p.returnY = clamp(Number(value.returnY) || 572,100,572);
+  p.loadout=migrateLoadout(value.loadout);
   return p;
 }
 export function createExpansionWorld(data) {
@@ -49,16 +51,16 @@ export function createExpansionWorld(data) {
   return {version:1,time:0,revision:0,trees,farms,blocks,chests,structures:[],drops:[],spirits:[{id:'willow',realm:surface,x:820,y:570,hp:30,kind:'neutral',bound:false},{id:'ember',realm:'cave2',x:1180,y:550,hp:35,kind:'hostile',bound:false},{id:'warden',realm:'cave3',x:1380,y:550,hp:50,kind:'tameable',bound:false}],caves:{},nextId:1};
 }
 export function stats(data, progress, actor) {
-  const c=character(data,progress.characterId), pieces=Object.values(progress.armor), complete=pieces.every(n=>n>0 && n===pieces[0]), rank=complete?pieces[0]:0;
+  const c=character(data,progress.characterId), pieces=Object.entries(progress.armor).map(([key,rank])=>progress.loadout?.equipped[key]===false?0:rank), complete=pieces.every(n=>n>0 && n===pieces[0]), rank=complete?pieces[0]:0;
   const defense=Math.min(.64,pieces.reduce((a,b)=>a+b,0)*.012+(complete?.025:0)+(rank===5?.025:0));
   const weaponRank=Math.max(progress.tools.sword,c.id==='lumberjack'?progress.tools.axe:0,c.id==='farmer'?progress.tools.hoe:0);
-  return {...c, damage:c.damage*(1+weaponRank*.055)*(rank===9?1.08:1), attackSpeed:(c.attackSpeed||1)*(1+weaponRank*.015), defense, fullSet:rank, regeneration:rank===8?1.4:0, fireResist:rank===7||rank===10, maxHp:c.health+(actor?.gear?.armor?25:0), bowDamage:1+progress.tools.bow*.065, moveSpeed:c.speed, miningPower:1+progress.tools.pick*.15, miningTier:progress.tools.pick>=7?3:progress.tools.pick>=4?2:1};
+  return {...c, damage:c.damage*(1+weaponRank*.055)*(rank===9?1.08:1), attackSpeed:(c.attackSpeed||1)*(1+weaponRank*.015), defense, fullSet:rank, regeneration:rank===8?1.4:0, fireResist:rank===7||rank===10, maxHp:c.health+(actor?.gear?.armor&&progress.loadout?.equipped.chest!==false?25:0), bowDamage:1+progress.tools.bow*.065, moveSpeed:c.speed, miningPower:1+progress.tools.pick*.15, miningTier:progress.tools.pick>=7?3:progress.tools.pick>=4?2:1};
 }
 export function catalog(data) {
-  const result=[{id:'workbench',name:'Mesa de trabajo',kind:'station',station:'camp',cost:{wood:8},description:'Fabrica herramientas y equipo.'},{id:'forge',name:'Horno y yunque',kind:'station',station:'workbench',cost:{wood:10,stone:12,coal:3},description:'Refina minerales y forja metales.'},{id:'alchemy',name:'Mesa de alquimia',kind:'station',station:'workbench',cost:{wood:10,silver:3,herb:3},description:'Prepara seis clases de pociones.'},{id:'wall',name:'Empalizada',kind:'building',station:'any',cost:{wood:5},description:'Bloque sólido desmontable con X.'},{id:'torch',name:'Antorcha',kind:'building',station:'any',cost:{wood:1,coal:1},description:'Ilumina las cavernas.'}];
+  const result=[{id:'workbench',name:'Mesa de trabajo',kind:'station',station:'camp',cost:{wood:8},description:'Fabrica herramientas y equipo.'},{id:'forge',name:'Horno y yunque',kind:'station',station:'workbench',cost:{wood:10,stone:12,coal:3},description:'Refina minerales y forja metales.'},{id:'alchemy',name:'Mesa de alquimia',kind:'station',station:'workbench',cost:{wood:10,silver:3,herb:3},description:'Prepara seis clases de pociones.'},{id:'wall',name:'Empalizada',kind:'building',station:'any',cost:{wood:5},description:'Bloque sólido desmontable con X.'},{id:'torch',name:'Antorchas ×3',kind:'supply',station:'any',cost:{wood:1,coal:1},description:'Se guardan en la mochila. Equípalas para iluminar o colócalas con J.'}];
   for (const m of data.materials.filter(m=>m.rank)) {
     result.push({id:'bar_'+m.id,name:'Lingote de '+m.name,kind:'bar',material:m.id,rank:m.rank,station:'forge',cost:{[m.id]:3,coal:1},description:'Componente para forjar herramientas y armaduras.'});
-    for (const kind of ['pick','axe','hoe','sword','bow','helmet','chest','greaves']) result.push({id:kind+'_'+m.id,name:({pick:'Pico',axe:'Hacha',hoe:'Azada',sword:'Espada / katana',bow:'Arco',helmet:'Casco',chest:'Pechera',greaves:'Grebas'})[kind]+' de '+m.name,kind,material:m.id,rank:m.rank,station:'forge',cost:{['bar_'+m.id]:kind==='chest'?6:kind==='helmet'||kind==='greaves'?4:3,wood:kind==='bow'?5:2},description:`Nivel ${m.rank} · ${m.rarity} · ${kind==='pick'?'Categoría de minería '+(m.rank>=7?3:m.rank>=4?2:1):'Mejora permanente'}`});
+    for (const kind of ['pick','axe','hoe','sword','bow','hammer','wand','helmet','chest','greaves']) result.push({id:kind+'_'+m.id,name:({pick:'Pico',axe:'Hacha',hoe:'Azada',sword:'Espada / katana',bow:'Arco',hammer:'Martillo',wand:'Báculo arcano',helmet:'Casco',chest:'Pechera',greaves:'Grebas'})[kind]+' de '+m.name,kind,material:m.id,rank:m.rank,station:'forge',cost:{['bar_'+m.id]:kind==='chest'?6:kind==='helmet'||kind==='greaves'?4:3,wood:kind==='bow'?5:2},description:`Nivel ${m.rank} · ${m.rarity} · ${kind==='pick'?'Categoría de minería '+(m.rank>=7?3:m.rank>=4?2:1):'Mejora permanente'}`});
   }
   for (const p of data.potions) result.push({...p,id:'potion_'+p.id,potion:p.id,kind:'potion',station:'alchemy',description:p.effect});
   for (const [material,name,cost] of [['stone','Amuleto de piedra',{stone:10,shard:2}],['coal','Brasa de explorador',{coal:6,wood:2}],['diamond','Prisma de diamante',{diamond:3,shard:4}]]) result.push({id:'accessory_'+material,name,kind:'accessory',material,station:'workbench',cost,description:material==='diamond'?'Mejora la recuperación de resistencia.':material==='coal'?'Amplía el radio de luz en cavernas.':'Añade protección contra golpes.'});
@@ -88,6 +90,7 @@ export function craftingState(data,world,actor,p,r) {
 export function applyAction(data,world,actor,p,action) {
   const fail=message=>({ok:false,message});
   if (!action || typeof action.type!=='string' || actor.hp<=0) return fail('Acción no disponible.');
+  if(action.type==='loadout')return applyLoadoutAction(p,actor,action.action);
   const c=stats(data,p,actor),near=(entity,range=80)=>entity&&entity.realm===p.realm&&Math.abs(entity.x-(actor.x+14))<range&&Math.abs((entity.y||626)-(actor.y+54))<100;
   let message='';
   if(action.type==='craft') {
@@ -102,19 +105,20 @@ export function applyAction(data,world,actor,p,action) {
     charge(actor,p,r.cost);
     if(r.kind==='bar')addResource(actor,p,'bar_'+r.material,1);
     else if(p.tools[r.kind]!==undefined)p.tools[r.kind]=r.rank;
-    else if(p.armor[r.kind]!==undefined)p.armor[r.kind]=r.rank;
+    else if(p.armor[r.kind]!==undefined){p.armor[r.kind]=r.rank;if(p.loadout)p.loadout.equipped[r.kind]=true;}
+    else if(r.kind==='supply')addResource(actor,p,'torch',3);
     else if(r.kind==='potion')addResource(actor,p,r.id,1);
-    else if(r.kind==='accessory')p.accessories.push(r.material);
+    else if(r.kind==='accessory'){p.accessories.push(r.material);if(p.loadout){const slot=['accessory1','accessory2'].find(key=>!p.loadout.equipped[key]);if(slot)p.loadout.equipped[slot]=r.material;}}
     else world.structures.push({id:'structure'+world.nextId++,realm:p.realm,x:clamp(actor.x+actor.face*65,40,p.realm===surface?7800:1510),y:626,kind:r.id,cost:r.cost});
     message=r.name+' fabricado.';
   } else if(action.type==='mine') {
-    const block=world.blocks.find(b=>b.id===action.target&&b.alive);if(!near(block))return fail('Acércate al bloque.');
+    const block=world.blocks.find(b=>b.id===action.target&&b.alive);if(!near(block,toolInfo('pick',p,actor).range))return fail('Acércate al bloque.');
     const m=data.materials.find(m=>m.id===block.material);if(c.miningTier<m.tier)return fail('Requiere pico '+(m.tier===2?'de oro':'de piedra infernal')+'.');
     if(p.actionCooldown>0)return fail('El pico se está recuperando.');
     p.actionCooldown=.34/(c.mining*(1+p.tools.pick*.06));block.hp-=c.miningPower;
     if(block.hp<=0){block.alive=false;addResource(actor,p,m.id,2+(p.tools.pick>=8?1:0)+(c.fullSet===4?1:0));if(m.id==='iron')addResource(actor,p,'ore',1);message='+ '+m.name;}else message=m.name+' · '+Math.ceil(block.hp)+' resistencia';
   } else if(action.type==='chop') {
-    const tree=world.trees.find(t=>t.id===action.target&&!t.fallen&&t.fall===0);if(!near(tree))return fail('Acércate al árbol.');
+    const tree=world.trees.find(t=>t.id===action.target&&!t.fallen&&t.fall===0);if(!near(tree,toolInfo('axe',p,actor).range))return fail('Acércate al árbol.');
     if(p.actionCooldown>0)return fail('El hacha se está recuperando.');
     p.actionCooldown=.4/(c.logging*(1+p.tools.axe*.08));tree.hp-=1+p.tools.axe*.2;
     if(tree.hp<=0){tree.fall=1.2;tree.owner=actor.id||'local';tree.yieldBonus=p.characterId==='lumberjack'?4:0;message='El árbol está cayendo.';}else message='Árbol · '+Math.ceil(tree.hp)+' resistencia';
@@ -132,9 +136,19 @@ export function applyAction(data,world,actor,p,action) {
   } else if(action.type==='pickup') {
     const i=world.drops.findIndex(d=>d.id===action.target&&near(d,60));if(i<0)return fail('Objeto no disponible.');
     const [drop]=world.drops.splice(i,1);addResource(actor,p,drop.resource,drop.amount);message='+'+drop.amount+' '+drop.resource;
+  } else if(action.type==='placeTorch') {
+    if(resourceAmount(actor,p,'torch')<1)return fail('Fabrica más antorchas en el taller.');
+    if(p.actionCooldown>0)return fail('Espera a terminar la acción.');
+    const x=clamp(actor.x+actor.face*48,40,p.realm===surface?7800:1510);
+    if(world.structures.length>=150||world.structures.some(s=>s.realm===p.realm&&Math.abs(s.x-x)<28))return fail('Ese lugar ya está ocupado.');
+    charge(actor,p,{torch:1});world.structures.push({id:'structure'+world.nextId++,realm:p.realm,x,y:actor.y+54,kind:'torch',cost:{torch:1}});p.actionCooldown=.3;message='Antorcha colocada.';
+  } else if(action.type==='modify') {
+    const building=world.structures.find(s=>s.id===action.target&&near(s,toolInfo('hammer',p,actor).range));if(!building)return fail('Acércate a una construcción.');
+    if(p.actionCooldown>0)return fail('El martillo se está recuperando.');
+    building.orientation=building.orientation===-1?1:-1;p.actionCooldown=toolInfo('hammer',p,actor).duration;message='Construcción girada · X para desmontar.';
   } else if(action.type==='destroy') {
     const i=world.structures.findIndex(s=>s.id===action.target&&near(s));if(i<0)return fail('Construcción fuera de alcance.');
-    const [s]=world.structures.splice(i,1);for(const [id,n] of Object.entries(s.cost))addResource(actor,p,id,Math.floor(n/2));message='Construcción desmontada.';
+    const [s]=world.structures.splice(i,1);for(const [id,n] of Object.entries(s.cost||{}))addResource(actor,p,id,s.kind==='torch'?n:Math.floor(n/2));message='Construcción desmontada.';
   } else if(action.type==='potion') {
     const r=data.potions.find(r=>r.id===action.potion);if(!r||resourceAmount(actor,p,'potion_'+r.id)<1)return fail('No tienes esta poción.');
     if(p.potionCooldown>0)return fail('Espera '+Math.ceil(p.potionCooldown)+' segundos.');
@@ -158,5 +172,5 @@ export function advanceProgress(data,world,actor,p,dt) {
   for(const field of ['skillCooldown','potionCooldown','actionCooldown','consume'])p[field]=Math.max(0,(p[field]||0)-dt);
   for(const id of Object.keys(p.buffs))p.buffs[id]=Math.max(0,p.buffs[id]-dt);
   const s=stats(data,p,actor);actor.maxHp=s.maxHp;
-  if(actor.hp>0){actor.hp=Math.min(actor.maxHp,actor.hp+(s.regeneration+(p.buffs.regeneration>0?2*s.healing:0)+(p.spirit==='willow'?.7:0))*dt);if(p.buffs.endurance>0||p.accessories.includes('diamond')||s.fullSet===6)actor.stamina=Math.min(100,actor.stamina+12*dt);}
+  if(actor.hp>0){actor.hp=Math.min(actor.maxHp,actor.hp+(s.regeneration+(p.buffs.regeneration>0?2*s.healing:0)+(activeSpirit(p)==='willow'?.7:0))*dt);if(p.buffs.endurance>0||availableAccessories(p).includes('diamond')||s.fullSet===6)actor.stamina=Math.min(100,actor.stamina+12*dt);}
 }

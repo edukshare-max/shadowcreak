@@ -11,6 +11,19 @@ class Peer {
   send(message){this.ws.send(JSON.stringify({...message,sequence:++this.seq}));}
   async wait(predicate){for(let i=0;i<150;i++){const found=this.messages.find(predicate);if(found)return found;await sleep(20);}throw Error('Expected server event not received: '+JSON.stringify(this.messages.slice(-2)));}
 }
+
+test('El servidor valida accesos, herramientas, consumo y persistencia del inventario',async t=>{
+ const storage=await mkdtemp(join(tmpdir(),'umbra-loadout-')),app=await startServer({port:0,host:'127.0.0.1',storage}),peer=new Peer(app.url.replace('http','ws')+'/ws');
+ t.after(async()=>{peer.ws.close();await app.close();});await peer.ready();peer.send({type:'join',name:'Herramientas',characterId:'farmer'});const welcome=await peer.wait(m=>m.type==='welcome');
+ assert.equal(welcome.snapshot.features.loadout,1);const room=app.rooms.get(welcome.room),actor=room.players[0];actor.shard=5;
+ peer.send({type:'loadout',action:{type:'select',index:3}});peer.send({type:'toolUse',item:'torch',aim:0});await sleep(350);assert.equal(actor.progress.inventory.torch,2);assert.equal(room.world.structures.filter(s=>s.kind==='torch').length,1);
+ for(let i=0;i<30&&actor.harvest>0;i++)await sleep(20);
+ peer.send({type:'loadout',action:{type:'select',index:6}});peer.send({type:'toolUse',item:'wand',aim:0});await peer.wait(m=>m.type==='snapshot'&&m.snapshot.self.shard===4);assert.equal(actor.shard,4);assert.ok(room.realms.surface.projectiles.some(q=>q.kind==='magic'));
+ await sleep(350);const before=actor.shard;peer.send({type:'toolUse',item:'pick',aim:0});await sleep(120);assert.equal(actor.shard,before);assert.equal(actor.pendingTool,null);
+ peer.send({type:'loadout',action:{type:'assign',index:0,id:'titanium'}});await peer.wait(m=>m.type==='result'&&!m.ok);assert.equal(actor.progress.loadout.hotbar[0],'sword');
+ const cell=actor.progress.loadout.bag.findIndex(c=>c?.id==='torch');peer.send({type:'loadout',action:{type:'move',from:{zone:'bag',index:cell},to:{zone:'storage',index:0}}});await sleep(100);assert.equal(actor.progress.loadout.storage[0].id,'torch');assert.equal(actor.progress.inventory.torch,2);
+ peer.send({type:'save'});await sleep(60);await peer.wait(m=>m.type==='snapshot'&&m.snapshot.self.progress.loadout.storage[0]?.id==='torch');
+});
 test('Dos conexiones reales comparten sala, recursos, validación y reconexión',async t=>{
   const storage=await mkdtemp(join(tmpdir(),'umbra-server-'));
   let app=await startServer({port:0,host:'127.0.0.1',storage});const peers=[];t.after(async()=>{for(const p of peers)p.ws.close();await app.close();});

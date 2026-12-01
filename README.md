@@ -14,6 +14,8 @@ El flujo Actions → Validar y publicar UMBRA comprueba los datos, prepara el si
 
 ## Qué editar
 
+La barra rápida tiene diez espacios seleccionables con 1–0 o rueda del ratón. I abre mochila, reserva, ranuras de equipo y forja; J usa el objeto seleccionado. Arrastrar o pulsar origen y destino mueve objetos; Mayús divide pilas. [Controles, herramientas y guardado](docs/BARRA_RAPIDA.md).
+
 Los cuatro personajes de las referencias del 30 de noviembre tienen nuevos gráficos pixel art, retratos y ocho estados de animación. El renderizado está en `src/character-art.js` y los recursos en `assets/characters/`. `npm run build:standalone` crea `dist/UMBRA_personajes.html`, que permite jugar individualmente con doble clic, sin servidor local. El atlas usa transparencia real; los colores originales se recuperan desde el selector. Véase [Personajes de referencia](docs/PERSONAJES_REFERENCIA.md).
 
 | Archivo | Contenido |
@@ -88,7 +90,7 @@ No guardar contraseñas ni datos personales en los archivos: el sitio publicado 
 | Usar poción | Q |
 | Inventario y fabricación | I |
 | Mapa | M |
-| Cambiar de arma | 1 / 2 / 3 |
+| Seleccionar herramienta, arma u objeto | 1–0 / rueda del ratón |
 | Pausar / cerrar panel | Esc |
 | Taller, equipo y progresión | B |
 | Minar un bloque cercano | R |

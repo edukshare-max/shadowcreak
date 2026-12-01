@@ -13,7 +13,7 @@ export function referenceFrame(actor, pose, skill) {
   if (pose.kind === 'hurt') return {row: 6, frame: bounded((1 - actor.hurt / .34) * 4)};
   if (skill) return {row: 7, frame: bounded(skill.time / 1.15 * 4)};
   if (['sword', 'spear', 'bow'].includes(pose.kind)) return {row: 5, frame: bounded(pose.a.t * 4)};
-  if (pose.kind === 'harvest') return {row: 5, frame: bounded((1 - actor.harvest / .24) * 4)};
+  if (pose.kind === 'harvest') return {row: 5, frame: bounded((1 - actor.harvest / (actor.toolDuration || .24)) * 4)};
   if (pose.kind === 'dash') return {row: 2, frame: bounded((1 - actor.dash / .19) * 4)};
   if (pose.kind === 'jump') return {row: 3, frame: bounded((pose.m.stateTime || 0) * 10)};
   if (pose.kind === 'apex') return {row: 3, frame: 3};
