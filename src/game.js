@@ -2,6 +2,7 @@ import { validateGameData } from './data-schema.js';
 import { validateExpansion } from './expansion-rules.js';
 import { Expansion } from './expansion.js';
 import { geometry, createActors, createWorldAlgorithms } from './world-core.js';
+import { characterArt } from './character-art.js';
 
 // Datos versionados junto con el código. Cada recarga toma la configuración publicada.
 let gameData, expansionData;
@@ -12,6 +13,7 @@ try {
   const extra = await fetch(new URL('../data/expansion.json', import.meta.url), { cache: 'no-store', signal: AbortSignal.timeout(10000) });
   if (!extra.ok) throw new Error('Expansion HTTP ' + extra.status);
   expansionData = validateExpansion(await extra.json());
+  await characterArt.loaded;
 } catch (error) {
   const overlay = document.getElementById('overlay');
   const panel = document.createElement('div');
@@ -411,6 +413,9 @@ function drawCharacter(p,alpha=1,afterimage=false){
  // Reset everything, including the complete enlarged sprite surface.
  sp.setTransform(1,0,0,1,0,0);sp.globalAlpha=1;sp.globalCompositeOperation='source-over';
  sp.clearRect(0,0,sprite.width,sprite.height);sp.imageSmoothingEnabled=false;
+ const referenceSkill=p===player?expansion?.progress.skill:p.skill;
+ const drawnReference=characterArt.draw(sp,p,pose,referenceSkill);
+ if(!drawnReference){
  sp.save();sp.translate(128,128);sp.scale(p.face,1);
  if(kind==='death'){const t=ease(p.deadTime/.85);sp.translate(0,1);sp.rotate(t*Math.PI*.49);sp.translate(0,-t*4)}
  drawLeg(sp,{x:-5+pose.hipX,y:pose.hipY},pose.back,false);
@@ -434,6 +439,15 @@ function drawCharacter(p,alpha=1,afterimage=false){
  drawHairAndFace(sp,m.clock,breathe*.5);
  expansion?.drawCostume(sp,p,pose,breathe);drawActorWeapon(sp,p,pose,hand);drawArm(sp,{x:8,y:-35+breathe},hand,p.gear.armor,true);
  sp.restore();sp.restore();
+ }else{
+  // Keep equipped ranged weapons, mining tools and material armor visible.
+  sp.save();sp.translate(128,128);sp.scale(p.face,1);
+  if(p.weapon!==0||p.harvest>0&&p.toolAction==='mine')drawActorWeapon(sp,p,pose,{x:14,y:-29});
+  const armor=p===player?expansion?.progress.armor:p.expansionArmor;
+  const material=expansionData.materials.find(x=>x.rank===Math.max(armor?.helmet||0,armor?.chest||0,armor?.greaves||0));
+  if(material){sp.fillStyle=material.color;if(armor.helmet){sp.fillRect(-11,-63,22,3);sp.fillRect(-13,-60,3,8);}if(armor.chest){sp.fillRect(-14,-43,5,7);sp.fillRect(10,-43,5,7);sp.fillRect(-8,-35,16,3);}if(armor.greaves){sp.fillRect(-11,-14,5,7);sp.fillRect(6,-14,5,7);}}
+  sp.restore();
+ }
  if(afterimage){sp.globalCompositeOperation='source-atop';sp.fillStyle='#81b4ae';sp.fillRect(0,0,sprite.width,sprite.height);sp.globalCompositeOperation='source-over'}
  const x=p.x+14-cam-128,y=p.y+p.h-128;
  ctx.save();ctx.globalAlpha=alpha;ctx.imageSmoothingEnabled=false;
@@ -576,7 +590,7 @@ expansion=new Expansion({
  get nodes(){return nodes},set nodes(v){nodes=v},get enemies(){return enemies},set enemies(v){enemies=v},get boss(){return boss},set boss(v){boss=v},get projectiles(){return projectiles},set projectiles(v){projectiles=v},
  say,sound,burst,save,load,showMenu,setState,pause,initAudio,updateHUD,damagePlayer,damageEnemy,damageBoss,spawnEnemy,makePlayer,resize,treeShape,drawCharacter,win,
  syncAudio:syncForestAmbience,startOnline:()=>startGame(false),
- preview(selection,target,clock){const actor={...makePlayer(),characterId:selection.characterId,appearance:selection.appearance,motion:{...motionDefaults(),clock}};drawCharacter(actor);const targetContext=target.getContext('2d');targetContext.clearRect(0,0,target.width,target.height);targetContext.imageSmoothingEnabled=false;targetContext.drawImage(sprite,0,0);}
+ preview(selection,target,clock){const actor={...makePlayer(),characterId:selection.characterId,appearance:selection.appearance,ground:true,motion:{...motionDefaults(),clock}};drawCharacter(actor);const targetContext=target.getContext('2d');targetContext.clearRect(0,0,target.width,target.height);targetContext.imageSmoothingEnabled=false;targetContext.drawImage(sprite,80,38,96,100,32,0,192,200);}
 },expansionData);
 player=makePlayer();makeWorld();resize();new ResizeObserver(resize).observe($('stage'));showMenu();updateHUD();requestAnimationFrame(loop);
 // Optional, read-only telemetry for diagnosing a local play session.

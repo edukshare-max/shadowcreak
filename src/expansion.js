@@ -1,5 +1,6 @@
 import { character, createProgress, migrateProgress, createExpansionWorld, stats, catalog, resourceAmount, craftingState, applyAction, advanceWorld, advanceProgress, clamp, surface } from './expansion-rules.js';
 import { RoomClient } from './room-client.js';
+import { referenceIds } from './character-art.js';
 
 const esc=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const labels={wood:'Madera',ore:'Mineral original',shard:'Esencia',seed:'Semillas',herb:'Plantas medicinales'};
@@ -47,7 +48,8 @@ export class Expansion {
   }
   renderCharacters() {
     const p=this.previewing,c=character(this.data,p.characterId),unlocked=this.progress.discovered.includes('hellstone')||this.api.kills>=10;
-    this.shell('Elige tu superviviente',`<div class="character-layout"><div class="character-preview"><canvas id="characterPreview" width="256" height="192" aria-label="Vista previa animada"></canvas><h3>${esc(c.name)}</h3><p>${esc(c.role)}</p><p>Vida ${c.health} · Daño ×${c.damage}<br>${esc(c.skill)} · F · ${c.cooldown} s</p></div><div><div class="character-cards">${this.data.characters.map(x=>`<button class="character-card ${x.id===c.id?'selected':''}" data-character="${x.id}"><strong>${esc(x.name)}</strong><span>${esc(x.role)}</span></button>`).join('')}</div><div class="wardrobe"><label>Prenda <select id="outfit"><option value="traveler">Ropa de viaje</option><option value="veteran" ${unlocked?'':'disabled'}>Veterano ${unlocked?'':'· descubre piedra infernal o derrota 10 enemigos'}</option></select></label><label>Color de prenda <input id="costumeColor" type="color" value="${p.appearance.color||c.color}"></label></div><p>Las apariencias no cambian las estadísticas. El Errante conserva su aspecto original con su color de referencia.</p><button class="primary" data-character-confirm>${this.confirm?'ENTRAR AL MUNDO':'GUARDAR APARIENCIA'}</button></div></div>`,false);
+    const portrait=id=>referenceIds.includes(id)?`<span class="character-keyart art-${id}" aria-hidden="true"></span>`:'';
+    this.shell('Elige tu superviviente',`<div class="character-layout"><div class="character-preview ${referenceIds.includes(c.id)?'has-keyart':''}">${portrait(c.id)}<canvas id="characterPreview" width="256" height="208" aria-label="Vista previa animada de ${esc(c.name)}"></canvas><h3>${esc(c.name)}</h3><p>${esc(c.role)}</p><p>Vida ${c.health} · Daño ×${c.damage}<br>${esc(c.skill)} · F · ${c.cooldown} s</p></div><div><div class="character-cards">${this.data.characters.map(x=>`<button class="character-card ${x.id===c.id?'selected':''}" data-character="${x.id}" aria-pressed="${x.id===c.id}">${portrait(x.id)}<strong>${esc(x.name)}</strong><span>${esc(x.role)}</span></button>`).join('')}</div><div class="wardrobe"><label>Prenda <select id="outfit"><option value="traveler">Ropa de viaje</option><option value="veteran" ${unlocked?'':'disabled'}>Veterano ${unlocked?'':'· descubre piedra infernal o derrota 10 enemigos'}</option></select></label><label>Color de prenda <input id="costumeColor" type="color" value="${p.appearance.color||c.color}"></label><button class="secondary" data-reference-color>COLOR ORIGINAL</button></div><p>Granjero, Samurái, Leñadora y Clériga: nuevos gráficos y animaciones. Personaliza el vestuario o conserva los colores originales.</p><button class="primary" data-character-confirm>${this.confirm?'ENTRAR AL MUNDO':'GUARDAR APARIENCIA'}</button></div></div>`,false);
     document.getElementById('outfit').value=p.appearance.outfit;document.getElementById('outfit').onchange=e=>p.appearance.outfit=e.target.value;document.getElementById('costumeColor').oninput=e=>p.appearance.color=e.target.value;
   }
   click(event) {
@@ -55,6 +57,7 @@ export class Expansion {
     if(b.hasAttribute('data-exp-close'))return this.close();
     if(b.dataset.tab)return this.open(b.dataset.tab);
     if(b.dataset.character){this.previewing.characterId=b.dataset.character;this.previewing.appearance.color='';return this.renderCharacters();}
+    if(b.hasAttribute('data-reference-color')){this.previewing.appearance.color='';return this.renderCharacters();}
     if(b.hasAttribute('data-character-confirm')) {this.selected=structuredClone(this.previewing);try{localStorage.setItem('umbra.profile.v1',JSON.stringify(this.selected));}catch{}const done=this.confirm;this.close();done?.();return;}
     if(b.dataset.recipe)return this.action({type:'craft',recipe:b.dataset.recipe},true);
     if(b.dataset.potion)return this.action({type:'potion',potion:b.dataset.potion},true);

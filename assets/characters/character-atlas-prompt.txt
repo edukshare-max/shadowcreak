@@ -1,0 +1,17 @@
+Use case: compositing / identity-preserve. Asset type: production 2D pixel art game animation atlas with genuine transparent background.
+Input image 1 is the strict character identity reference. Input image 2 is the strict animation reference. Rebuild the small animated characters from image 2 as a CLEAN RECTANGULAR SPRITE ATLAS, preserving near-exact 95% visual identity, original pixel art, silhouettes, outfit, face, hair, tools, warm muted colors. Improve pixel clarity and consistent alignment, not redesign identities.
+Output canvas 1536 by 768 pixels. EXACTLY 16 equal columns and 8 equal rows. EACH CELL 96 by 96 pixels. No margins outside cells. Each character completely within its own cell, baseline at 88 pixels from cell top, body approximately 65 pixels tall. Face to RIGHT consistently in all cells.
+Columns 1-4: straw hat male farmer, red hat ribbon, dark overalls, pale sleeves, boots, pouch, plants backpack, hoe.
+Columns 5-8: spiky black-haired male samurai, red scarf, black and crimson layered armor, katana, trailing red cloth.
+Columns 9-12: brown ponytail female lumberjack, cropped red plaid shirt, black top, olive shorts, heavy fur-topped boots, large steel axe.
+Columns 13-16: long black-purple hair female cleric, ivory hooded robe with GOLD trim, dark purple dress, gold staff with purple gem.
+Each group of FOUR cells is four consecutive frames for that character and action.
+Row 1: idle breathing, FOUR full character frames (not portraits).
+Row 2: walking, FOUR different leg/arm positions.
+Row 3: running, FOUR different stride positions.
+Row 4: jumping, FOUR ascent/air frames.
+Row 5: falling / landing, FOUR character frames, no detached magical objects.
+Row 6: attacking, FOUR anticipation/swing/recovery frames, hold the correct weapon. Weapons and any small slash arcs stay inside cell.
+Row 7: taking damage, FOUR recoil frames.
+Row 8: special ability, FOUR character casting frames: farmer green plant aura; samurai crimson cut; lumberjack powerful axe; cleric violet spirit magic. Characters remain visible in all four frames.
+Constraints: transparent alpha background, NO black backdrop, NO headers, NO typography, NO text, NO labels, NO grid lines, NO color palette swatches, NO big portraits. Every row exactly sixteen small full-body sprites. No inter-cell overlap. Preserve reference character identity, do not replace with generic chibi art, no vector or 3D rendering.

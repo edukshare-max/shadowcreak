@@ -14,6 +14,8 @@ El flujo Actions → Validar y publicar UMBRA comprueba los datos, prepara el si
 
 ## Qué editar
 
+Los cuatro personajes de las referencias del 30 de noviembre tienen nuevos gráficos pixel art, retratos y ocho estados de animación. El renderizado está en `src/character-art.js` y los recursos en `assets/characters/`. `npm run build:standalone` crea `dist/UMBRA_personajes.html`, que permite jugar individualmente con doble clic, sin servidor local. El atlas usa transparencia real; los colores originales se recuperan desde el selector. Véase [Personajes de referencia](docs/PERSONAJES_REFERENCIA.md).
+
 | Archivo | Contenido |
 | --- | --- |
 | data/game-data.json | Vida de enemigos y jefe, ubicación de enemigos, nombres y costes de fabricación |
